@@ -51,3 +51,17 @@
   color: #111;
   background: #fff;
 }
+
+.docchat-sources {
+  margin-top: 8px;
+  font-size: 0.85rem;
+  opacity: 0.9;
+}
+
+.docchat-sources summary {
+  cursor: pointer;
+}
+
+.docchat-sources p {
+  margin: 6px 0 0;
+}

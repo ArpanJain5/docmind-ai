@@ -164,4 +164,42 @@ describe("ChatPage and documents", () => {
     await new Promise((resolve) => setTimeout(resolve, 0)); // let the documents arrive
     expect(screen.queryByLabelText("Chat about a document")).toBeNull();
   });
+
+  it("shows which pages the answer is based on, as soon as the reply starts", async () => {
+    chatApi.fetchConversations.mockResolvedValueOnce([]).mockResolvedValue([chatAboutReport]);
+    chatApi.streamMessage.mockImplementation(async (text, conversationId, handlers) => {
+      handlers.onMeta(5);
+      handlers.onSources({ mode: "PAGES", pages: [{ from: 1, to: 1 }, { from: 13, to: 14 }] });
+      handlers.onToken("KANGAROO");
+    });
+    renderChat();
+
+    fireEvent.change(await screen.findByLabelText("Chat about a document"), { target: { value: "3" } });
+    send("What is the final secret word?");
+
+    expect(await screen.findByText("Sources: pages 1, 13-14")).toBeTruthy();
+    expect(screen.getByText(/DocMind read these pages of report.pdf/)).toBeTruthy();
+  });
+
+  it("shows the sources of earlier answers when a chat is opened again", async () => {
+    localStorage.setItem("docmind.conversationId", "5");
+    chatApi.fetchMessages.mockResolvedValue([
+      { role: "user", text: "What is the code?" },
+      { role: "assistant", text: "PINEAPPLE", sources: { mode: "WHOLE", pages: [] } },
+    ]);
+    chatApi.fetchConversations.mockResolvedValue([chatAboutReport]);
+    renderChat();
+
+    expect(await screen.findByText("Sources: the whole document")).toBeTruthy();
+  });
+
+  it("shows no sources in an ordinary chat", async () => {
+    renderChat();
+    await screen.findByLabelText("Chat about a document");
+
+    send("Hello there");
+
+    await screen.findByText("Answer");
+    expect(screen.queryByText(/Sources:/)).toBeNull();
+  });
 });

@@ -31,10 +31,11 @@ export function parseEvent(raw) {
   }
 }
 
-// The reply piece by piece. Calls onMeta(conversationId) first, then onToken(text) for each piece.
+// The reply piece by piece. Calls onMeta(conversationId) first, then onSources(sources) (only for a chat
+// about a document), then onToken(text) for each piece.
 // Resolves when the server says "done". Throws if the stream fails or is stopped.
 // documentId is only for the FIRST message of a new chat about a document (otherwise leave it out).
-export async function streamMessage(message, conversationId, { onMeta, onToken }, signal, documentId) {
+export async function streamMessage(message, conversationId, { onMeta, onSources, onToken }, signal, documentId) {
   const response = await requestStream("/chat/stream", {
     body: { message, conversationId, documentId: documentId ?? undefined },
     signal,
@@ -60,7 +61,9 @@ export async function streamMessage(message, conversationId, { onMeta, onToken }
 
       if (event.name === "meta") {
         onMeta(event.data.conversationId);
-      } else if (event.name === "token") {
+      } else if (event.name === "sources") {
+        onSources?.(event.data); // which parts of the document the answer is based on
+      }else if (event.name === "token") {
         onToken(event.data.text);
       } else if (event.name === "done") {
         finished = true;
@@ -78,7 +81,10 @@ export async function streamMessage(message, conversationId, { onMeta, onToken }
 export async function fetchMessages(conversationId) {
   try {
     const data = await request(`/conversations/${conversationId}/messages`);
-    return data.map((m) => ({ role: m.role, text: m.content }));
+    // "sources" only exists for answers about a document
+    return data.map((m) =>
+      m.sources ? { role: m.role, text: m.content, sources: m.sources } : { role: m.role, text: m.content }
+    );
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) {
       return null; // this conversation no longer exists

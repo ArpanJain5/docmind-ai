@@ -191,6 +191,7 @@ function ChatPage() {
 
     let reply = "";
     let started = false;
+    let sources = null; // which parts of the document the answer is based on (a chat about a document)
 
     stickToBottom.current = true; // sending a message always jumps to the bottom
     setMessages((prev) => [...prev, { role: "user", text }]);
@@ -207,6 +208,9 @@ function ChatPage() {
             setConversationId(id);
             localStorage.setItem(STORAGE_KEY, String(id));
           },
+          onSources: (info) => {
+            sources = info; // arrives before the first word, and is shown with the reply
+          },
           onToken: (piece) => {
             reply += piece;
             const current = reply;
@@ -215,12 +219,12 @@ function ChatPage() {
               setReceiving(true);
               setMessages((prev) => [
                 ...prev,
-                { role: "assistant", text: current, streaming: true },
+                { role: "assistant", text: current, streaming: true, sources },
               ]);
             } else {
               setMessages((prev) => [
                 ...prev.slice(0, -1),
-                { role: "assistant", text: current, streaming: true },
+                { role: "assistant", text: current, streaming: true, sources },
               ]);
             }
           },
@@ -231,7 +235,7 @@ function ChatPage() {
 
       // Finished: swap the "streaming" bubble for the final one
       setMessages((prev) => {
-        const finalMessage = { role: "assistant", text: reply.trim() };
+        const finalMessage = { role: "assistant", text: reply.trim(), sources };
         return started ? [...prev.slice(0, -1), finalMessage] : [...prev, finalMessage];
       });
       if (isNewChat) {
@@ -486,7 +490,7 @@ function ChatPage() {
           aria-busy={loading}
         >
           {messages.map((m, index) => (
-            <MessageBubble key={index} message={m} />
+            <MessageBubble key={index} message={m} documentName={attached?.name} />
           ))}
 
           {isEmptyChat && conversationId === null && !busy && (

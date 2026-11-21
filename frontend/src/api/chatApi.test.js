@@ -74,6 +74,42 @@ describe("streamMessage()", () => {
     expect(JSON.parse(options.body)).toEqual({ message: "hello", conversationId: null, documentId: 3 });
   });
 
+  it("passes the sources on after the chat id and before the first piece", async () => {
+    fetch.mockResolvedValue(
+      streamResponse([
+        'event:meta\ndata:{"conversationId":5}\n\n',
+        'event:sources\ndata:{"mode":"PAGES","pages":[{"from":1,"to":1},{"from":13,"to":14}]}\n\n',
+        'event:token\ndata:{"text":"Hi"}\n\n',
+        "event:done\ndata:{}\n\n",
+      ])
+    );
+    const seen = [];
+
+    await streamMessage("q", null, {
+      onMeta: () => seen.push("meta"),
+      onSources: (sources) => seen.push(sources.pages.length + " page ranges"),
+      onToken: () => seen.push("token"),
+    });
+
+    expect(seen).toEqual(["meta", "2 page ranges", "token"]);
+  });
+
+  it("works when nobody listens to the sources", async () => {
+    fetch.mockResolvedValue(
+      streamResponse([
+        'event:meta\ndata:{"conversationId":5}\n\n',
+        'event:sources\ndata:{"mode":"WHOLE","pages":[]}\n\n',
+        'event:token\ndata:{"text":"Hi"}\n\n',
+        "event:done\ndata:{}\n\n",
+      ])
+    );
+    const pieces = [];
+
+    await streamMessage("q", null, { onMeta() {}, onToken: (text) => pieces.push(text) });
+
+    expect(pieces).toEqual(["Hi"]);
+  });
+
   it("throws when the server sends an error event", async () => {
     fetch.mockResolvedValue(
       streamResponse([
@@ -122,6 +158,21 @@ describe("fetchMessages()", () => {
     await expect(fetchMessages(5)).resolves.toEqual([{ role: "user", text: "hi" }]);
   });
 
+  it("keeps the sources of an answer about a document", async () => {
+    const sources = { mode: "PAGES", pages: [{ from: 14, to: 14 }] };
+    fetch.mockResolvedValue(
+      jsonResponse([
+        { id: 1, role: "user", content: "q", createdAt: "x", sources: null },
+        { id: 2, role: "assistant", content: "a", createdAt: "x", sources },
+      ])
+    );
+
+    await expect(fetchMessages(5)).resolves.toEqual([
+      { role: "user", text: "q" },
+      { role: "assistant", text: "a", sources },
+    ]);
+  });
+  
   it("returns null when the conversation does not exist (or is not yours)", async () => {
     fetch.mockResolvedValue(new Response(null, { status: 404 }));
 

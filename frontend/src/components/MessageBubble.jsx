@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { copyText } from "../utils/clipboard";
+import SourcesNote from "./SourcesNote";
 
 // Links from AI text open in a new tab and cannot access our page
 const markdownComponents = {
@@ -12,8 +13,9 @@ const markdownComponents = {
   ),
 };
 
-function MessageBubble({ message }) {
-  const { role, text, error, welcome, streaming } = message;
+// documentName: the document the chat is about (for the sources note), or nothing for an ordinary chat
+function MessageBubble({ message, documentName }) {
+  const { role, text, error, welcome, streaming, sources } = message;
   const [copied, setCopied] = useState(false);
 
   // Show "Copied!" for a moment, then go back to "Copy"
@@ -43,6 +45,7 @@ function MessageBubble({ message }) {
       ) : (
         text
       )}
+      {isAiReply && sources && <SourcesNote sources={sources} documentName={documentName} />}
       {canCopy && (
         <button className="copy-btn" onClick={handleCopy}>
           {copied ? "Copied!" : "Copy"}
