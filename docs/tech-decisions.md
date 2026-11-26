@@ -47,7 +47,7 @@
 | 10 | Authentication | Spring Security + JWT | ✅ |
 | 11 | Frontend library | React | ✅ (Day 2) |
 | 12 | Frontend tooling | Vite | ✅ (Day 2) |
-| 13 | AI provider | Groq API (free tier, OpenAI-compatible), behind an AiService interface | ✅ |
+| 13 | AI provider | Groq API (free tier, OpenAI-compatible), behind an `AiService` interface | ✅ |
 | 14 | PDF text extraction | Apache PDFBox 3.0.7 | ✅ |
 | 15 | Chat-with-PDF approach | Version 1 (Day 17): the first 12,000 characters. Version 2 (Day 18): chunks plus keyword search (BM25) for long documents. Later: embeddings | ✅ v1, ✅ v2, 🔜 v3 |
 | 16 | Secrets handling | Environment variables | 🔜 |
@@ -126,7 +126,7 @@
 | 92 | Deleting a document that chats use | The chats are detached and become ordinary chats | ✅ |
 | 93 | Where the "long document" number lives | `app.ai.max-document-chars` on the server (it is also the size of what is sent), one mirrored copy in React (`LONG_DOCUMENT_CHARS`) for a hint only | ✅ |
 | 94 | Choosing a document in the UI | Dropdown on a new chat, a ribbon, and a 📄 mark in the chat list | ✅ |
-| 95 | Testing the chat page | Component tests of the real page with a mocked API, plus 3 more Playwright flows | ✅ |
+| 95 | Testing the chat page | Component tests of the real page with a mocked API, plus Playwright flows | ✅ |
 | 96 | Chunking | About 1,000 characters per chunk, 150 characters of overlap, cut at paragraph, sentence or word, a chunk is only a start and an end position | ✅ |
 | 97 | Ranking chunks | BM25 keyword search in memory (no embeddings, no MySQL FULLTEXT, no search server) | ✅ |
 | 98 | When chunks are made | At question time, nothing is stored (no chunk table) | ✅ |
@@ -134,6 +134,15 @@
 | 100 | Follow-up questions | The search uses the words of the last two questions | ✅ |
 | 101 | The "long document" flag | `documentLong` in the API (replaces `documentTruncated`), and new wording on the screen | ✅ |
 | 102 | Testing the search | Plain Java unit tests, a mocked-AI chat test, a real-HTTP test with a fake AI that reports the words it received, and a robot test about the last page | ✅ |
+| 103 | Where page numbers come from | A page break character after every page in the stored text, and a binary search | ✅ |
+| 104 | How the PDF text is read | One page at a time, with our own page break (an empty page keeps its place) | ✅ |
+| 105 | Who works out the sources | The server, from exactly what it sent (not the AI) | ✅ |
+| 106 | The shape of the sources | WHOLE, PAGES (page ranges) or EXCERPTS (page numbers unknown) | ✅ |
+| 107 | Where the sources are kept | Saved with each answer (`messages.sources`, a short text) | ✅ |
+| 108 | How the sources reach the screen | A `sources` event in the stream before the first word, and a field in the normal reply and in the message list | ✅ |
+| 109 | Showing the sources | A "Sources" line under the answer that opens on a click | ✅ |
+| 110 | Documents uploaded before Day 19 | "Parts of the document", upload again for page numbers, no fill-in job | ✅ |
+| 111 | Testing the sources | Unit tests, mocked-AI tests, real-HTTP tests, frontend tests and robot checks | ✅ |
 
 ---
 
@@ -253,9 +262,10 @@
 - **Why not those:**
   - *Local models:* Free and private, but need a strong computer, and quality is lower on typical laptops.
   - *Training our own:* Needs large data and money, and isn't needed for these tasks.
-  - *Which hosted provider:* To be finalized. We'll hide the provider behind an `AiService` interface so we can swap providers without changing controllers.
+  - *Which hosted provider:* Groq (see the Day 9 decisions below). We hide the provider behind an `AiService` interface so we can swap providers without changing controllers.
 - **Spam detector note:** A traditional ML classifier (Naive Bayes, etc.) is cheaper at scale, but an LLM needs no training data, so it's the faster option for this project. We note the trade-off in interviews.
 - **Security rule:** The API key lives in an environment variable and is never committed. The browser never sees it, because only the backend calls the AI.
+- **Why Groq (Day 9):** It has a single HTTPS endpoint, simple authentication (an API key header), clear documentation, and models with large context windows, which should help with PDF chat later. I have not benchmarked providers against each other yet. Because the provider sits behind `AiService`, comparing OpenAI, Gemini, or a local model means writing one new class, and the result of that comparison will be recorded here.
 - **Dev tip:** Use the small, cheap model tier for development, and the fake provider for work that doesn't need real AI.
 - **Decision (Day 9):** We use the groq API on its free tier with the open-weight model `openai/gpt-oss-120b`, because I have no budget for a paid API. Groq exposes an OpenAI-compatible `/chat/completions` endpoint. As of October 2026 its published free limits for this model are 30 requests/min, 1,000 requests/day, 8,000 tokens/min, and 200,000 tokens/day (these change, so re-check).
 - **Why not a paid provider (Anthropic, OpenAI):** Cost. Because of the `AiService` interface, switching later means writing one class or changing a base URL.
@@ -263,7 +273,7 @@
 - **Other free options considered:** Google Gemini, OpenRouter free models, Mistral free mode, and local Ollama.
 
 ### 3.15 Apache PDFBox ✅
-- **What:** Java library that opens a PDF and reads its text and page count. We use `Loader.loadPDF(bytes)` and `PDFTextStripper` (PDFBox 3.0.7).
+- **What:** Java library that opens a PDF and reads its text and page count. We use `Loader.loadPDF(bytes)` and `PDFTextStripper` (PDFBox 3.0.7), one page at a time (see 3.104).
 - **Why we chose it:** Free (Apache 2.0 license), pure Java, one dependency. It can also build PDFs, so our tests create real PDFs instead of depending on files lying around.
 - **Alternatives:** Apache Tika, iText, sending the PDF directly to an AI model that accepts files, OCR (Tesseract).
 - **Why not those:**
@@ -282,6 +292,7 @@
   1. *Version 1 (done on Day 17):* The document text goes to the AI with every question, cut at 12,000 characters, and the person is told when it was cut (see 3.90).
   2. *Version 2 (done on Day 18):* Long documents are cut into chunks, the chunks are ranked by keyword match (BM25), and the best parts are sent (see 3.96 to 3.100).
   3. *Version 3 (stretch):* Embeddings plus a vector store.
+- **Sources (Day 19):** Answers now say which pages they are based on (see 3.103 to 3.109).
 - **Alternatives for the vector part:** pgvector, Pinecone, Chroma, Elasticsearch.
 - **Why not now:** A vector database adds infrastructure and learning load. We prove the product works with simple retrieval first.
 - **Interview line:** "I started with the simplest thing that works and upgraded only when I could explain why."
@@ -453,36 +464,34 @@
 ### 3.36 Known limitations (current) ✅
 - **Token in localStorage** is readable by injected scripts (see 3.40).
 - **No refresh tokens:** users must log in again after 60 minutes.
-- **No rate limiting** on register, login, or the AI endpoint, and no email verification.
-- **Free-tier AI limits:** an HTTP 429 from the provider can interrupt long chats.
-- **Deleting a chat** uses `window.confirm` and cannot be undone.
+- **No rate limiting** on register, login, uploads or the AI endpoint, and no email verification. One user could also fill the disk (there is no storage quota per user).
+- **Free-tier AI limits:** an HTTP 429 from the provider can interrupt long chats. A chat about a document sends up to about 3,000 tokens of document text with every question, so the free limit of 8,000 tokens per minute (see 3.14) allows only a few questions per minute.
+- **Deleting a chat or a document** uses `window.confirm` and cannot be undone.
 - **Streaming:** the Markdown of the whole reply is re-parsed for every piece (fine at these sizes). An interrupted reply is discarded, not resumed, and there are no reconnects.
 - **No syntax highlighting** in code blocks, and Copy copies Markdown, not rich text.
-- **Browser end-to-end tests cover the documents page and chatting about a document** (8 flows). Other chat features (rename, delete, the Stop button) have none, and the tests need both servers running by hand.
+- **Browser end-to-end tests cover the documents page and chatting about a document** (8 flows). Other chat features (rename, delete, the Stop button) have none, and the tests need the backend running by hand.
 - **No continuous integration:** tests run only on my computer for now.
-- **The integration tests use H2, not MySQL,** and the real Groq call is never tested automatically (it needs a key and costs quota).  On Day 16 this hid a too-small text column that only real MySQL showed. Live checks with curl found it.
+- **The integration tests use H2, not MySQL,** and the real Groq call is never tested automatically (it needs a key and costs quota). On Day 16 this hid a too-small text column that only real MySQL showed. Live checks with curl found it.
 - **The open chat is not in the URL (no `/chat/12`),** so there are no per-chat links or Back-button history.
 - **Not tested on real phones or with a screen reader.**
-- **The chat screen itself (streaming, sidebar actions)** has no automated component tests yet.
+- **The chat screen has component tests** for choosing a document and for the sources. Streaming and the sidebar actions (rename, delete) have none.
 - **Static hosting needs** a "send every path to index.html" rule.
-- **No per-user storage quota or upload rate limit.** One user could fill the disk. Planned with rate limiting (Day 30).
-- **Files live on the local disk,** which does not survive a container restart or several servers without a mounted volume. Revisit with Docker and deployment.
-- **No antivirus scan** and **no download endpoint** yet. A failed file delete can leave an unused file on disk (harmless, but never cleaned up).
-- **Delete uses `window.confirm`** for documents too (real modal planned for Day 35).
+- **Uploaded files live on the local disk,** which does not survive a container restart or several servers without a mounted volume. There is no antivirus scan and no download endpoint, and a failed file delete can leave an unused file on disk (harmless, but never cleaned up).
 - **PDFs are read fully in memory** during the upload (at most 5 MB and 200 pages). Many parallel uploads could use a lot of memory, and heavy files would move to a background job.
 - **Text order from complex PDFs** (columns, tables) can be imperfect, and there is **no OCR**, so scans show "No text found".
-- **Schema changes use `ddl-auto=update`,** which never changes an existing column. On Day 16 one column needed a manual `ALTER TABLE` (planned fix: Flyway migrations).
+- **Schema changes use `ddl-auto=update`,** which never changes an existing column and never fills a new one. On Day 16 one column needed a manual `ALTER TABLE`, and on Day 17 a column needed an `UPDATE`. Planned fix: Flyway migrations.
 - **The robot tests leave `e2e-...@example.com` users** in the development database.
 - **A chat is tied to one document, chosen when it starts.** There is no switching and no second document.
 - **Prompt injection is reduced, not removed** (3.91).
 - **Deleting a document silently turns its chats into ordinary chats,** with no note on screen, and the two steps are not one transaction (3.92).
-- **The cut-off number exists twice:** a server setting and a copy in React for the dropdown hint (3.93).
 - **Search matches words, not meaning.** "price" does not find "cost", and there is no stemming or typo handling. Next step: embeddings, or a mix of both (3.97).
 - **A summary of a long document is based on a sample** of it, not on all of it (3.99).
 - **Chunks are made again for every question** and nothing is stored. Fine for 200 pages, wasteful for more (3.98).
-- **No page numbers are kept,** so an answer cannot say where it came from yet. Planned: sources (Day 19).
 - **The chunk size (1,000) and the overlap (150) are guesses.** They were not tuned with a set of real questions.
 - **The "long document" number exists twice:** a server setting and a copy in React for the dropdown hint (3.93).
+- **The sources tell what the AI was given, not what it actually used** (3.105). A page can be listed only because it is next to a good match.
+- **Documents uploaded before Day 19 have no page numbers** (3.110). Their answers say "parts of the document", and there is no job that fills them in.
+- **Sources show pages, not sentences,** and a source cannot be opened in the PDF yet (there is no viewer and no download endpoint).
 
 ### 3.37 JWT with Spring's built-in resource server ✅
 - **What:** After login, the server returns a signed token. Spring Security's `oauth2ResourceServer().jwt()` reads `Authorization: Bearer <token>` on each request and checks the signature and expiry. We create tokens with `NimbusJwtEncoder`.
@@ -756,7 +765,7 @@
 - **What:** The server reads the first five bytes and requires `%PDF-`. The file name and the Content-Type header are ignored.
 - **Why we chose it:** Both the name and the Content-Type are chosen by the sender. A text file named `a.pdf` would pass a name check.
 - **Alternatives:** Check the extension, trust the Content-Type, fully parse the PDF now, use Apache Tika to detect the type.
-- **Why not those:** Extension and Content-Type are claims. Full parsing is Day 16 (PDFBox will reject a broken file). Tika is heavier than needed for one type.
+- **Why not those:** Extension and Content-Type are claims. Full parsing came on Day 16 (PDFBox rejects a broken file). Tika is heavier than needed for one type.
 - **Limit:** A file can start with `%PDF-` and still be broken or malicious. This is a cheap first gate. Since Day 16 the second gate really parses the file (3.82 and 3.83).
 - **Interview line:** "I do not trust names or headers from the client. I check the real bytes, and I know that is only the first gate."
 
@@ -764,7 +773,7 @@
 - **What:** Files are saved in `app.storage.dir` (git-ignored `uploads/`) as `<uuid>.pdf`. MySQL stores only metadata: owner, original name, stored name, size, status.
 - **Why we chose it:** It is the simplest thing that works and costs nothing. A random name means a hostile file name can never choose where a file lands, and two people uploading `cv.pdf` never collide.
 - **Alternatives:** Store the bytes in a MySQL `BLOB`, cloud storage (S3 or similar), keep the person's file name.
-- **Why not those:** A `BLOB` bloats the database and its backups. Cloud storage is the right answer for deployment but needs an account and keys (we will revisit it on Day 33 and 34). The person's file name allows path tricks and collisions.
+- **Why not those:** A `BLOB` bloats the database and its backups. Cloud storage is the right answer for deployment but needs an account and keys (we will revisit it with Docker and deployment). The person's file name allows path tricks and collisions.
 - **Trade-off:** Local disk does not survive a container restart or several servers unless the folder is a mounted volume.
 - **Interview line:** "Metadata in the database, bytes on disk under a name I generate. In production I would move the bytes to object storage."
 
@@ -777,7 +786,7 @@
 
 ### 3.76 Document ownership and 404 ✅
 - **What:** `documents.user_id` is required. Every lookup uses `findByIdAndUserId` with the id from the verified token. Other people's documents return 404.
-- **Why we chose it:** It is exactly the Day 8 rule (3.44, 3.45) applied to a new kind of data. Documents will hold the most private text in the app.
+- **Why we chose it:** It is exactly the Day 8 rule (3.44, 3.45) applied to a new kind of data. Documents hold the most private text in the app.
 - **Alternatives:** A check in the controller, unguessable ids only.
 - **Why not those:** The same reasons as 3.44.
 - **Interview line:** "Same rule, new table: the owner is part of every query."
@@ -847,8 +856,9 @@
 - **Alternatives:** One `text` column on `documents`, computing the preview on the fly, or storing the text as a file next to the PDF.
 - **Why not those:** A text column on `documents` is loaded by every list query (a lazy basic column is silently eager without bytecode enhancement). Computing the preview needs the whole text. Files on disk are harder to query and to keep consistent with the database.
 - **Trade-off:** One more table and one more join when the text is really needed.
-- **Interview line:** "I split the heavy data into its own table, so listing stays cheap."
 - **Day 17:** The full text is read only when a chat needs it, with a query that selects just the text and checks the owner.
+- **Day 19:** The stored text has a page break character after every page (see 3.103).
+- **Interview line:** "I split the heavy data into its own table, so listing stays cheap."
 
 ### 3.86 Status stored as text, not as a database enum ✅
 - **What:** `@Enumerated(EnumType.STRING)` plus `@JdbcTypeCode(SqlTypes.VARCHAR)`, so the column is `VARCHAR(20)`.
@@ -866,13 +876,13 @@
 - **Interview line:** "The UI never assumes it knows every status. An unknown value degrades gracefully instead of breaking the page."
 
 ### 3.88 End-to-end tests with Playwright ✅
-- **What:** 5 robot tests in `frontend/e2e` open a real Chrome window against the running backend and frontend. They register a user, upload a text PDF, a blank PDF, a fake PDF, a broken PDF and a file over 5 MB, refresh, and delete. The files end in `.e2e.js`, so Vitest ignores them.
+- **What:** 8 robot tests in `frontend/e2e` open a real Chrome window against the running backend and frontend. Five cover uploads (a text PDF with refresh and delete, a PDF without text, a fake PDF, a broken PDF, a file over 5 MB). Three cover chatting about documents (a chat about a document that survives deleting the document, a PDF without text is not offered, and a question about the last page of a long document). The files end in `.e2e.js`, so Vitest ignores them.
 - **Why we chose it:** They test every layer together in a real browser: the real server, the real database and the real upload. Unit and component tests cannot do that.
 - **Alternatives:** Manual checks only, Cypress, Selenium, or a mocked backend.
 - **Why not those:** Manual checks do not repeat. Cypress and Selenium also work, but Playwright waits for the page by itself and downloads its own browser. A mocked backend would miss integration bugs like the Day 16 text column.
-- **Trade-offs:** They are slower, need both servers running, and create test users (`e2e-...@example.com`) in the development database. We write only a few, for the main flows.
+- **Trade-offs:** They are slower, need the backend running, and create test users (`e2e-...@example.com`) in the development database. We write only a few, for the main flows. The frontend is started by Playwright itself when it is not running.
+- **Day 19:** The robot also checks the sources line ("the whole document" and "pages").
 - **Interview line:** "Many fast unit tests, integration tests over real HTTP, and a handful of browser tests for the main flows."
-- **Day 17:** Three more flows (chat about a document and delete the document, scans are not offered, a long document shows the warning), so there are 8 in total.
 
 ### 3.89 A chat is tied to one document when it starts ✅
 - **What:** `conversations.document_id` is a nullable link to `documents`. It is chosen with the first message of a new chat. A document id sent together with an existing chat id is refused (400). Only a document that belongs to the user (otherwise 404) and has readable text (otherwise 400) can be chosen.
@@ -882,14 +892,14 @@
 - **Trade-off:** You cannot switch documents inside a chat. You start a new chat instead.
 - **Interview line:** "The owner is checked once, when the chat starts, with the same rule I use everywhere: the user id comes from the token, never from the request."
 
-### 3.90 What the AI receives: the first 12,000 characters ✅
-- **What:** (Day 18 update) A short document is sent whole. A long one is searched and only the best-matching excerpts are sent, up to `app.ai.max-document-chars=12000` (roughly 3,000 tokens), see 3.96 to 3.100. The text sits in a marked block with rules for the AI, and the fake AI repeats what reached it so we can see it in the app.
-- **Why we chose it:** It is version 1 from 3.16, the simplest thing that works. AI services limit the size of a request, and every question sends the text again, so a cap protects cost and the free tier's limits. Telling the person about the cut keeps it honest.
+### 3.90 What the AI receives: the whole document, or the best-matching parts ✅
+- **What:** A short document is sent whole. A long one is searched and only the best-matching excerpts are sent, up to `app.ai.max-document-chars=12000` (roughly 3,000 tokens), see 3.96 to 3.100. The text sits in a marked block with rules for the AI, and it is sent again with every question. The fake AI repeats what reached it, so we can see it in the app.
+- **Why we chose it:** It started on Day 17 as version 1 from 3.16, the simplest thing that works. AI services limit the size of a request, and every question sends the text again, so a cap protects cost and the free tier's limits.
 - **Alternatives:** Send the whole text, chunk the text and rank the chunks, embeddings with a vector store, or ask the AI to summarize pages first.
-- **Why not those:** The whole text fails for long PDFs (limit, cost, speed). Chunking and retrieval are the next step (3.16 version 2). Embeddings need extra infrastructure.
-- **Trade-off:** Questions about the later parts of a long document cannot be answered (the test file `long.pdf` hides a secret word on its last page to prove it). Each question pays for the text again.
-- **Interview line:** "I shipped the simplest version, made its limit visible to the user, and kept retrieval as the next step."
-- **Day 18:** The Day 17 behaviour (cut at 12,000 characters, a warning on the screen) was replaced by search. The "secret word on the last page" test file, which the Day 17 version could not answer, is now answered.
+- **Why not those:** The whole text fails for long PDFs (limit, cost, speed). Embeddings need extra infrastructure and come later (3.97).
+- **Trade-off:** Each question pays for the text again (see the free-tier limits in 3.14).
+- **Day 18:** The Day 17 behaviour (cut at 12,000 characters, with a warning on the screen) was replaced by search. The test file `long.pdf`, which hides a secret word on its last page and which the Day 17 version could not answer, is now answered.
+- **Interview line:** "I shipped the simplest version, made its limit visible to the user, and replaced it with search once I could prove why it was needed."
 
 ### 3.91 Document text is untrusted input (prompt injection) ✅
 - **What:** The text sits between `<document>` tags. The rules say it is data, not instructions. Any `</document` inside the text is changed so it cannot close the block, and a unit test proves that. The AI can only write text: it has no tools and cannot take actions.
@@ -907,25 +917,24 @@
 - **Trade-off:** The chat quietly becomes an ordinary chat (nothing on screen explains it), and the two steps are not one transaction. If the second step fails, the chat is detached but the document stays.
 - **Interview line:** "A foreign key protects the data, so deleting needs a defined plan for the things that point to the row."
 
-### 3.93 One setting for the cut-off, mirrored once in the UI ✅
-- **What:** The server setting `app.ai.max-document-chars` decides. The chat list returns `documentTruncated`, worked out on the server. React keeps one copy of the number (`DOCUMENT_READ_LIMIT_CHARS`), only to warn in the dropdown before a chat starts.
-- **Why we chose it:** The server must be the authority, because the UI can be outdated or bypassed. But the person should be warned before sending the first message.
+### 3.93 One setting for the "long document" number, mirrored once in the UI ✅
+- **What:** The server setting `app.ai.max-document-chars` decides what counts as "long" and how much is sent. The chat list returns `documentLong`, worked out on the server. React keeps one copy of the number (`LONG_DOCUMENT_CHARS`), only to explain in the dropdown, before a chat starts, that a long document is searched.
+- **Why we chose it:** The server must be the authority, because the UI can be outdated or bypassed. But the person should know before sending the first message.
 - **Alternatives:** A settings endpoint that React reads, or a hint worked out by the server for each document.
 - **Why not those:** An extra endpoint for one number is too much for now. It is the same pattern as the 5 MB upload limit (3.72).
 - **Trade-off:** The two numbers can drift apart if someone changes only one.
 - **Interview line:** "The server decides, and the copy in the UI is only a hint."
-- **Day 18:** The number now decides what counts as "long" and how much is sent. The React copy is called `LONG_DOCUMENT_CHARS`, and the server flag is `documentLong` (see 3.101).
 
 ### 3.94 Choosing a document: a dropdown, a ribbon and a mark ✅
-- **What:** On a new chat a dropdown lists the documents with readable text (scans and old rows are not offered). A ribbon shows "Chatting about ..." with a cut-off warning when needed, and the chat list marks these chats with 📄. The document id goes with the first message only. Questions about documents replace the general suggestion chips.
+- **What:** On a new chat a dropdown lists the documents with readable text (scans and old rows are not offered). A ribbon shows "Chatting about ..." with a note when the document is long, and the chat list marks these chats with 📄. The document id goes with the first message only. Questions about documents replace the general suggestion chips.
 - **Why we chose it:** People must always know which document an answer comes from, and the choice should be hard to get wrong.
 - **Alternatives:** Upload inside the chat, attach by typing a name, or list every document and fail later.
 - **Why not those:** More UI and more error cases. Listing unusable documents leads to errors.
-- **Trade-off:** A plain `<select>` looks simple, but it is accessible (keyboard, screen readers) and works well on phones.
+- **Trade-off:** A plain `<select>` looks simple, but it is accessible (keyboard, screen readers) and works well on phones. The list the browser opens has its own light background, so its text colour must be set explicitly (a dark-mode bug on Day 17).
 - **Interview line:** "The UI only offers choices that can work, and always shows what the chat is about."
 
 ### 3.95 Testing the real chat page ✅
-- **What:** Vitest renders the real `ChatPage` with the API modules mocked. It checks that the document is chosen, that its id goes with the first message only, that the ribbon appears, and that existing chats offer no choice. Three more Playwright flows cover chatting about a document and deleting it, scans not being offered, and the long-document warning.
+- **What:** Vitest renders the real `ChatPage` with the API modules mocked. It checks that the document is chosen, that its id goes with the first message only, that the ribbon appears (also right after the first message, before the chat list is refreshed), and that existing chats offer no choice. Playwright flows cover chatting about a document and deleting it, scans not being offered, and a question about the last page of a long document.
 - **Why we chose it:** On Day 15 helper tests passed while the page itself was broken (a missing import). Rendering the page catches that kind of mistake. Mutation checks showed the tests fail when the feature is broken.
 - **Alternatives:** Manual checks only, or testing the small components only.
 - **Why not those:** Both leave the wiring between the parts untested.
@@ -976,7 +985,7 @@
 - **What:** The API returns `documentLong` (true when the document is longer than `app.ai.max-document-chars`). It replaces `documentTruncated`. The screen now says that a long document is searched and that DocMind reads the parts that match the question. The React copy of the number is called `LONG_DOCUMENT_CHARS` (see 3.93).
 - **Why we chose it:** Nothing is cut off any more, so the old name would be wrong. The wording matters: people must not think part of the document is ignored for every question.
 - **Alternatives:** Keep the old name, show no note, or show exactly which parts were used.
-- **Why not those:** The old name would lie. No note hides a real limit (keyword search can miss things). Showing the parts used is the next step (sources, Day 19) and needs backend work first.
+- **Why not those:** The old name would lie. No note hides a real limit (keyword search can miss things). Showing the pages used was done on Day 19 (3.103 to 3.109).
 - **Trade-off:** Renaming a field is a breaking change. Backend and frontend live in one repository, so we pushed the backend first and the screen caught up in the next commit.
 - **Interview line:** "A name should say what is true. When the behaviour changed from cut to search, I renamed the flag and the wording together."
 
@@ -986,6 +995,74 @@
 - **Alternatives:** Judge by feel with the real AI, or build a bigger set of questions and score it.
 - **Why not those:** Feel does not repeat. A larger scored set is a good later step once we tune the settings.
 - **Interview line:** "I made search quality testable: a known answer at a known position, and a check that the right words reach the AI."
+
+### 3.103 Page numbers from page break characters in the stored text ✅
+- **What:** The stored text of a document has a page break character (a form feed, `\f`) after every page. The page of any position in the text is "1 + the number of page breaks before it", found with a binary search (`PageMap`). The text sent to the AI shows a page break as an ordinary line break, and the chunker likes to cut at a page break.
+- **Why we chose it:** The page numbers come from the text we already store. There is no new table or column, nothing to keep in step, and it fits the search from Day 18, which already works with positions (a chunk is a start and an end).
+- **Alternatives:** A table or column with the start position of every page, storing every page as its own row, or asking the AI which page it used.
+- **Why not those:** A new table or column needs a migration and a fill-in for old documents (we have no migration tool yet). Rows per page make loading and searching more complicated. The AI can invent page numbers (see 3.105).
+- **Trade-off:** A page break character is a "magic value". A PDF that contains a real form feed could fake a page, so the extractor replaces those with a space.
+- **Interview line:** "Page boundaries live in the text itself as a marker, so a position becomes a page number with one binary search, and no extra storage."
+
+### 3.104 Reading the PDF one page at a time ✅
+- **What:** `PdfTextExtractor` reads page 1, then page 2, and so on (`setStartPage` and `setEndPage`), and adds our own page break after each page, also after an empty one.
+- **Why we chose it:** PDFBox does not write its own page separator for a page that has no content at all, so every later page number would be wrong by one for each such page. Reading page by page makes every page count, and a test proves that an empty first page keeps its place.
+- **Alternatives:** The page separator of PDFBox (`setPageEnd`), reading everything at once and guessing the pages, or counting pages only for display.
+- **Why not those:** The separator skips empty pages (silently wrong numbers). Guessing cannot be exact. A page count alone cannot turn a position into a page.
+- **Trade-off:** Reading page by page repeats some work inside the library. For the 200-page limit it is still fast.
+- **Interview line:** "I do not trust a library feature that silently skips empty pages, so I add my own page marker and test the empty-page case."
+
+### 3.105 The server works out the sources, not the AI ✅
+- **What:** After the excerpts are chosen, the server knows exactly which positions of the text it sends, turns them into page ranges, and sends those to the screen. The AI is never asked where it found something.
+- **Why we chose it:** A model can invent page numbers or name pages it never saw. The server knows what was sent, so the result is exact, testable, and costs no extra tokens.
+- **Alternatives:** Ask the AI to cite pages in its answer and parse them, or show no sources.
+- **Why not those:** Citations written by the AI are unreliable and cost tokens, and parsing them is fragile.
+- **Honest limit:** The sources tell what the AI was **given**, not what it actually used. A page can be listed only because it is next to a good match. That is why the screen says "Sources" with an explanation ("DocMind read these pages"), not "proof".
+- **Interview line:** "I do not let the model say where it got something. The server reports what it actually sent."
+
+### 3.106 The shape of the sources: WHOLE, PAGES, EXCERPTS ✅
+- **What:** `SourceInfo` has a mode: `WHOLE` (the AI got the whole document), `PAGES` (excerpts, with page ranges such as 1-1 and 13-14), and `EXCERPTS` (excerpts, but the page numbers are not known, which is the case for older documents). Neighbouring pages are joined into one range.
+- **Why we chose it:** There are three honest situations. A whole document needs no page list, and "unknown" is better said out loud than shown as a wrong or missing answer.
+- **Alternatives:** A plain list of page numbers, or `null` when unknown.
+- **Why not those:** A list cannot say "whole document" or "unknown". `null` hides the difference between "no document" and "pages not known".
+- **Interview line:** "Three explicit states instead of one list and a null, so the screen never has to guess."
+
+### 3.107 Sources are saved with the answer ✅
+- **What:** `messages.sources` holds a short text for answers about a document: `WHOLE`, `EXCERPTS` or `PAGES 1-1,13-14`. The message list reads it back into `SourceInfo`. A text that is empty or not understood gives no sources and never breaks the chat.
+- **Why we chose it:** The sources must still be there after a reload or the next day. A short readable text needs no extra mapping, can be read directly in the database, and a bad value is harmless.
+- **Alternatives:** A JSON column, a separate table for the sources of a message, or not saving them (live only).
+- **Why not those:** A JSON column needs mapping and validation. A table is more than one short value needs. Not saving means a reload loses the information.
+- **Trade-off:** The format is our own, so both directions are tested. The limit of 1,000 characters is enough for the 200-page maximum.
+- **Interview line:** "I saved the sources as a short, readable string so a reload shows the same thing and a damaged value can only hide the note."
+
+### 3.108 A new event in the stream: sources ✅
+- **What:** The stream now sends `meta`, then `sources` (only for a chat about a document), then many `token` events, then `done`. The normal reply (without streaming) has a `sources` field as well. The sources go out before the first word, so the screen can show them together with the first piece of the answer. The React stream reader ignores event names it does not know, so the backend could be pushed first.
+- **Why we chose it:** The server knows the sources before it asks the AI, so there is no reason to wait. The Day 12 protocol is a list of named events, so one more name is a small change.
+- **Alternatives:** Send the sources at the end, put them inside the `done` event, or ask for them in a second request.
+- **Why not those:** At the end the screen would show them late. A second request is more work and can fail on its own.
+- **Interview line:** "Because the stream is a list of named events, adding a new kind of event did not break the old client."
+
+### 3.109 Showing the sources under the answer ✅
+- **What:** A line under each answer about a document: "Sources: pages 1, 13-14", "Sources: page 14", "Sources: the whole document" or "Sources: parts of the document". It is a native `<details>`, so a click (or Enter) opens a short explanation with the document name. It shows with the first word of the reply and again after a reload. It never appears under your own messages, error messages or ordinary answers.
+- **Why we chose it:** People can check an answer against the pages. Native details and summary are accessible with a keyboard and a screen reader, and need no extra state or library.
+- **Alternatives:** Always show the explanation, a pop-up window, quotes from the pages used, or links that open the PDF at that page.
+- **Why not those:** Always-on text is cluttered. A pop-up is heavy. Quotes and a PDF viewer need more backend work (exact sentence positions, serving the file) and are good later steps.
+- **Interview line:** "The answer carries its own evidence: the pages it was based on, one click away."
+
+### 3.110 Documents uploaded before Day 19 (no fill-in) ✅
+- **What:** Older documents have no page breaks in their stored text, so answers about them say "parts of the document", and the explanation tells the person to upload the document again. We did not rewrite stored texts.
+- **Why we chose it:** The page of an old position cannot be computed from the old text. A fill-in job would have to read every stored PDF from disk again. With one development database, uploading again takes a minute.
+- **Alternatives:** A start-up job that extracts every document again from its file on disk, or a manual SQL fix.
+- **Why not those:** A job at start-up is heavy and risky for little gain here, and SQL cannot recover pages.
+- **Trade-off:** For a product with real users, "upload again" is a poor experience, and the job would be needed (together with migrations, see 3.36).
+- **Interview line:** "I chose an explicit, honest state for old data over a risky fill-in, and I wrote down what a real product would do."
+
+### 3.111 Testing the sources ✅
+- **What:** Plain Java unit tests for the page map (6) and for saving and reading sources (4). Retriever tests for the positions, extractor tests that every page has a break and an empty page keeps its place, chat service tests with a mocked AI (the sources come before the first word, are saved with the answer, and are whole, excerpts or none), real-HTTP tests for the reply, the reload and the order of events in the stream. Frontend tests for the note, the message bubble, the chat page and the stream reader. Robot checks for the "whole document" line and the "pages" line.
+- **Why we chose it:** A wrong page number looks believable, so a test uses a known place: the secret word is on the last page, and the sources must contain the last page.
+- **Alternatives:** Only manual checks, or testing only the final text of the answer.
+- **Why not those:** Manual checks do not repeat, and the answer text says nothing about the pages.
+- **Interview line:** "Evidence is only useful if it is right, so I tested it against a known answer at a known page."
 
 ---
 
@@ -1106,13 +1183,13 @@ A: The list screen only needs a short preview. A separate lazy table keeps big t
 A: The tests use H2, and real MySQL created a text column that was too small. Manual checks with curl and the browser found it. I fixed the column, and learned why both kinds of checks are needed. A MySQL test container would close the gap.
 
 **Q: How does chat with a document work?**
-A: When a chat starts, the user can pick one of their documents. The server checks that it is theirs and has readable text, then stores the link on the conversation. For every question the server puts the document text (the first 12,000 characters) into the prompt, in a marked block, together with the last 20 messages.
+A: When a chat starts, the user can pick one of their documents. The server checks that it is theirs and has readable text, then stores the link on the conversation. For every question the server puts the document text into the prompt, in a marked block, together with the last 20 messages.
 
 **Q: How do you stop a document from taking control of the AI (prompt injection)?**
 A: I reduce it in layers: the text is marked as data, it cannot close its own block (a test proves it), and the AI can only write text, with no tools or actions. I cannot remove the risk completely, so the damage is limited to the user's own chat.
 
 **Q: What if the document is longer than the AI can take?**
-A: Today I cut it at a limit, tell the AI that it was cut, and show a warning to the user. I tested it with a long PDF that hides a secret word on the last page. The proper fix is chunking and retrieval, which is my next step.
+A: A short document is sent whole. A long one is searched: I cut it into chunks, rank them against the question, and send the best parts. I tested it with a long PDF that hides a secret word on the last page.
 
 **Q: What happens to a chat when its document is deleted?**
 A: The chat stays but becomes an ordinary chat. A foreign key blocks the delete, so I set the link to null first. A test covers it, and I know the two steps are not one transaction.
@@ -1127,7 +1204,20 @@ A: Embeddings need an embedding model and a place to store vectors, which means 
 A: I put a known answer at a known position, for example a secret word on the last page of a long PDF, and check that it reaches the AI. Unit tests cover the chunking and the ranking, a real-HTTP test uses a fake AI that reports which words of the question it received, and a robot test checks it in the browser. Breaking the code on purpose shows that the tests can fail.
 
 **Q: What are the weaknesses of your approach, and what would you do next?**
-A: It does not understand synonyms, it keeps no page numbers so it cannot show sources, a summary of a very long document is based on a sample, and the chunk size is a guess. Next: show sources with page numbers, add embeddings for meaning, and build a small set of test questions to tune the settings.
+A: It does not understand synonyms, a summary of a very long document is based on a sample, and the chunk size is a guess. Next: embeddings for meaning, a way to summarize a whole document, and a small set of test questions to tune the settings.
+
+**Q: How do you show where an answer came from?**
+A: The server knows exactly which parts of the document it sent to the AI. It turns those positions into page numbers and sends them to the screen, before the first word of the answer. They are saved with the answer, so they are still there after a reload. The screen shows a line such as "Sources: pages 1, 13-14" that opens on a click.
+
+**Q: Why does the server work out the sources and not the AI?**
+A: A model can invent page numbers or cite pages it never saw. The server knows what it sent, so the result is exact, testable, and costs no extra tokens.
+
+**Q: How do you know which page a piece of text is on?**
+A: The stored text has a page break character after every page, and I read the PDF one page at a time so even an empty page keeps its place. The page of a position is one plus the number of page breaks before it, found with a binary search.
+
+**Q: What do the sources not tell you?**
+A: They tell what the AI was given, not what it actually used, and a page can be listed because it is next to a good match. For documents uploaded before the page numbers existed the screen says "parts of the document" and asks to upload again.
+
 
 ---
 
@@ -1177,9 +1267,9 @@ A: It does not understand synonyms, it keeps no page numbers so it cannot show s
 | 14 | White page: `useLocation() may be used only in the context of a <Router>` | `BrowserRouter` was missing around the app in `main.jsx` | Wrapped `<AuthProvider>` in `<BrowserRouter>` |
 | 14 | `npm install react-router` failed with a peer dependency error | The installed React version was older than the router requires | Ran `npm install react@latest react-dom@latest`, then installed the router again |
 | 14 | Component tests failed with `document is not defined` | Vitest runs in Node unless told otherwise | Added `// @vitest-environment jsdom` as the first line of the test file |
-| 15 | `Could not resolve placeholder 'app.storage.dir'` at startup or in tests | The property was missing from `application.properties` or `application-test.properties` | Added `app.storage.dir` to both files |
-| 15 | A real-looking upload returned 415 | The test file did not start with `%PDF-` | Used a real PDF (the server checks the first bytes, not the name) |
-| 15 | The Documents link looked underlined | A `Link` is an `<a>` tag, and `.new-chat` was written for a button | Added `text-decoration: none` to `.new-chat` |
+| 15 | ESLint error `'useState' is not defined` (20 errors) in `ChatPage.jsx`, while all tests and the build passed | The first line of the file (`import { useEffect, useRef, useState } from "react";`) was replaced when I added the `Link` import. No test rendered the real chat page, so only lint noticed. In the browser the page would have crashed | Put the import line back as line 1, and later added tests that render the real page |
+| 15 | Yellow warning `server.error.include-stacktrace is deprecated` | This Spring Boot version renamed the setting | Used `spring.web.error.include-stacktrace` |
+| 15 | The 415 reply contained a full Java stack trace | Spring DevTools switches stack traces on in development | Set `spring.web.error.include-stacktrace=never` explicitly |
 | 16 | HTTP 500 `Data too long for column 'content'` when uploading a text PDF | `@Lob` created a short text column in MySQL. The H2 tests use another column type and could not show it | Set `columnDefinition = "LONGTEXT"` and ran `ALTER TABLE document_texts MODIFY COLUMN content LONGTEXT NOT NULL`, because `ddl-auto=update` never changes an existing column |
 | 16 | The 500 reply contained the raw SQL statement | Spring puts the exception message into the error body by default | Set `spring.web.error.include-message=never` |
 | 16 | Test `doesNotContain("\r")` failed | PDFBox still used Windows line endings in the extracted text | Replaced `\r\n` and `\r` with `\n` at the end of `extract` |
@@ -1187,8 +1277,12 @@ A: It does not understand synonyms, it keeps no page numbers so it cannot show s
 | 16 | `401 Bearer token is malformed` from curl | `$token` was empty because I had opened a new PowerShell window | Logged in again and checked `$token.Length` before running the uploads |
 | 17 | `Error Code: 1054. Unknown column 'd.char_count'` when running the UPDATE in MySQL Workbench | The new columns are added by Hibernate when the backend starts, and my backend was still the old version | Restarted the backend with the Day 17 code, checked both columns with `SHOW COLUMNS`, then ran the UPDATE to fill `char_count` for old documents (`ddl-auto=update` adds columns but never fills them) |
 | 17 | The new code in `ChatPage.jsx` ran, but nothing changed on the screen | Only 10 of the 12 edits were made. The ribbon and the dropdown were never added, so the new values were computed but never shown | Added the two missing edits. Lint ("defined but never used") and the new ChatPage tests point to this kind of gap |
+| 17 | The "Chat about a document" dropdown opened as a white list with only the first line readable | The browser draws the opened list with a light background, and my CSS gave the options the page's white text (white on white) | Gave `.docchat-picker select option` a dark text colour and a white background |
+| 17 | Yellow VS Code warnings in `FakeAiService` ("Potential null pointer access") and in `ChatServiceTest` ("Null type safety") | The editor's null checker is stricter than the compiler. It did not follow my null check, and it disagrees with AssertJ's annotations | Moved the `null` check to the first lines of the method. Left the AssertJ warnings alone, because the compiler and the tests are fine |
 | 18 | I could not find `documentLong` in the Network tab | I was looking at the `messages` request. The field is in the `conversations` response | Filtered Fetch/XHR by `conversations`, reloaded the page, and opened the Response tab |
 | 18 | `ReferenceError: book is not defined` in `ChatPage.test.jsx` | One of the four edits (the line that creates the test document `book`) was missed. A missing name only fails the test that uses it, so the other 62 tests passed | Added the `const book = ...` line and ran all tests again (63 green) |
+| 19 | The sources line said "parts of the document" and had no page numbers | The chat was about a copy of the PDF uploaded before the page breaks existed, so the server has no page information for it | Deleted the old copy and uploaded the PDF again (the query `SELECT LOCATE(CHAR(12), content) FROM document_texts` shows whether a text has page breaks) |
+| 19 | All 8 robot tests failed with `net::ERR_CONNECTION_REFUSED at http://localhost:5173/register` | The frontend was not running, so nothing listened on port 5173 | Started `npm run dev` first, and let Playwright start the frontend itself with `webServer` in `playwright.config.js` |
 
 ---
 
@@ -1226,6 +1320,8 @@ Copy this each time we add a tool:
 | 12 | Added streaming decisions (SSE, fetch reader, virtual threads, protocol, failure rules, provider stream parsing); updated known limitations |
 | 13 | Added test strategy, H2 test database, real-HTTP integration tests, mocking, Vitest, and the "tests must fail first" decisions; fixed leftover doc errors from the Day 12 review |
 | 14 | Added routing, route guard, responsive drawer, UI states, and component test decisions; settled the styling decision (3.18); updated known limitations |
+| 15 | Added multipart upload, size limits, magic-byte type check, local storage with random names, display-only file names, document ownership, delete order, XMLHttpRequest progress, and browser-side validation decisions; updated known limitations |
 | 16 | Marked PDFBox as in use (3.15); added extraction timing, check order, 422 handling, NO_TEXT, separate text table, VARCHAR status, status badge and Playwright decisions; added error-message hiding (3.80); updated known limitations; added 4 interview questions and 5 challenges |
-| 17 | Chat with a document: version 1 of 3.16 done; added decisions 3.89 to 3.95 (document link, the cut text, prompt injection, deleting documents, the cut-off setting, the picker, testing the chat page); updated 3.36, 3.52, 3.85, 3.88 and row 15; added 4 interview questions and 2 challenges |
-| 18 | Chat with a long document: versions 2 of 3.16 done (chunking, BM25, selection, follow-up questions); added decisions 3.96 to 3.102; updated rows 15, 90 and 93 and sections 3.16, 3.36, 3.90 and 3.93; added 4 interview questions and 2 challenges |
+| 17 | Chat with a document: version 1 of 3.16 done; added decisions 3.89 to 3.95 (document link, the cut text, prompt injection, deleting documents, the cut-off setting, the picker, testing the chat page); updated 3.36, 3.52, 3.85, 3.88 and row 15; added 4 interview questions and challenges |
+| 18 | Chat with a long document: version 2 of 3.16 done (chunking, BM25, selection, follow-up questions); added decisions 3.96 to 3.102; updated rows 15, 90 and 93 and sections 3.16, 3.36, 3.90 and 3.93; added 4 interview questions and 2 challenges |
+| 19 | Sources: page break characters, reading the PDF page by page, sources worked out by the server, their shape, saving, the stream event, the screen, old documents and tests (3.103 to 3.111); updated 3.16, 3.36, 3.85, 3.88 and 3.101; added 4 interview questions and 2 challenges |
