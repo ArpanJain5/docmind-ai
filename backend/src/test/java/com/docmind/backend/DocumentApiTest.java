@@ -422,4 +422,67 @@ class DocumentApiTest {
         assertThat(firstWord).isGreaterThan(sources);
         assertThat(body).contains("\"mode\":\"PAGES\"");
     }
+
+        // ---------- summaries ----------
+
+    @Test
+    void aLongDocumentIsSummarizedStepByStepAndTheSummaryIsSaved() throws Exception {
+        String token = registerAndLogin();
+        long documentId = uploadAndGetId(token, "long.pdf", longPdfWithTheSecretOnTheLastPage());
+
+        HttpResponse<String> response = postJson("/api/documents/" + documentId + "/summary/stream", "{}", token);
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        String body = response.body();
+        int firstProgress = body.indexOf("event:progress");
+        int firstToken = body.indexOf("event:token");
+        int done = body.indexOf("event:done");
+        assertThat(firstProgress).isGreaterThanOrEqualTo(0);
+        assertThat(firstToken).isGreaterThan(firstProgress);
+        assertThat(done).isGreaterThan(firstToken);
+        assertThat(body).contains("\"phase\":\"PARTS\"").contains("\"phase\":\"WRITING\"");
+
+        HttpResponse<String> saved = send("GET", "/api/documents/" + documentId + "/summary", token);
+        assertThat(saved.statusCode()).isEqualTo(200);
+        assertThat((String) JsonPath.read(saved.body(), "$.summary")).contains("Fake AI reply");
+
+        String documents = send("GET", "/api/documents", token).body();
+        assertThat((Boolean) JsonPath.read(documents, "$[0].hasSummary")).isTrue();
+    }
+
+    @Test
+    void aSummaryCannotBeRequestedForSomeoneElsesDocument() throws Exception {
+        String tokenA = registerAndLogin();
+        String tokenB = registerAndLogin();
+        long documentId = uploadAndGetId(tokenA, "private.pdf", SECRET_PDF);
+
+        assertThat(postJson("/api/documents/" + documentId + "/summary/stream", "{}", tokenB).statusCode())
+                .isEqualTo(404);
+        assertThat(send("GET", "/api/documents/" + documentId + "/summary", tokenB).statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void aPdfWithoutTextCannotBeSummarized() throws Exception {
+        String token = registerAndLogin();
+        long documentId = uploadAndGetId(token, "scan.pdf", TestPdfs.blank(1));
+
+        assertThat(postJson("/api/documents/" + documentId + "/summary/stream", "{}", token).statusCode())
+                .isEqualTo(400);
+    }
+
+    @Test
+    void thereIsNoSummaryUntilOneIsWritten() throws Exception {
+        String token = registerAndLogin();
+        long documentId = uploadAndGetId(token, "secret.pdf", SECRET_PDF);
+
+        assertThat(send("GET", "/api/documents/" + documentId + "/summary", token).statusCode()).isEqualTo(404);
+        String documents = send("GET", "/api/documents", token).body();
+        assertThat((Boolean) JsonPath.read(documents, "$[0].hasSummary")).isFalse();
+    }
+
+    @Test
+    void summariesNeedLogin() throws Exception {
+        assertThat(send("GET", "/api/documents/1/summary", null).statusCode()).isEqualTo(401);
+        assertThat(send("POST", "/api/documents/1/summary/stream", null).statusCode()).isEqualTo(401);
+    }
 }

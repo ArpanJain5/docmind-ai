@@ -61,6 +61,12 @@ public class Document {
     // How many characters of text were read (null for documents uploaded before Day 17)
     private Integer charCount;
 
+    // A short summary of the whole document (null until someone asked for it)
+    @Column(columnDefinition = "TEXT")
+    private String summary;
+
+    private Instant summarizedAt;
+
     // The first 300 characters, for showing in lists
     @Column(length = 300)
     private String preview;
