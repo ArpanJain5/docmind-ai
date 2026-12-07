@@ -8,6 +8,8 @@ import {
   uploadDocument,
   validateFile,
 } from "../api/documentsApi";
+import { fetchSummary, streamSummary } from "../api/summaryApi";
+import SummaryPanel from "../components/SummaryPanel";
 import { describeStatus } from "../utils/documentStatus";
 import { formatPages, formatSize } from "../utils/format";
 import "./DocumentsPage.css";
@@ -34,6 +36,13 @@ function DocumentsPage() {
   const [deletingId, setDeletingId] = useState(null);
   const fileInput = useRef(null);
 
+  // The summaries that are open on the page: { [documentId]: { status, progress, text, message } }
+  const [summaries, setSummaries] = useState({});
+  const stopRef = useRef(null); // lets the Stop button end the summary that is being written
+  const summaryBusy = Object.values(summaries).some(
+    (summary) => summary.status === "running" || summary.status === "loading"
+  );
+
   useEffect(() => {
     let cancelled = false;
     fetchDocuments()
@@ -47,6 +56,11 @@ function DocumentsPage() {
       cancelled = true;
     };
   }, [attempt]);
+
+  // Leaving the page stops a summary that is still being written
+  useEffect(() => {
+    return () => stopRef.current?.abort();
+  }, []);
 
   function retry() {
     setList({ status: "loading", docs: [], message: "" });
@@ -89,6 +103,70 @@ function DocumentsPage() {
       setActionError(error.message);
     } finally {
       setDeletingId(null);
+    }
+  }
+
+  // ---- summaries ----
+  function changeSummary(id, changes) {
+    setSummaries((current) => ({ ...current, [id]: { ...current[id], ...changes } }));
+  }
+
+  function hideSummary(id) {
+    setSummaries((current) => {
+      const rest = { ...current };
+      delete rest[id];
+      return rest;
+    });
+  }
+
+  // Writes (or writes again) the summary, and shows how far it is
+  async function writeSummary(doc) {
+    const controller = new AbortController();
+    stopRef.current = controller;
+    changeSummary(doc.id, { status: "running", progress: null, text: "", message: "" });
+
+    try {
+      await streamSummary(
+        doc.id,
+        {
+          onProgress: (info) => changeSummary(doc.id, { progress: info }),
+          onToken: (piece) =>
+            setSummaries((current) => ({
+              ...current,
+              [doc.id]: { ...current[doc.id], text: (current[doc.id]?.text ?? "") + piece },
+            })),
+        },
+        controller.signal
+      );
+      changeSummary(doc.id, { status: "done", progress: null });
+      // From now on the server has a saved summary for this document
+      setList((current) => ({
+        ...current,
+        docs: current.docs.map((d) => (d.id === doc.id ? { ...d, hasSummary: true } : d)),
+      }));
+    } catch (error) {
+      if (error.name === "AbortError") {
+        changeSummary(doc.id, { status: "stopped", progress: null });
+      } else {
+        changeSummary(doc.id, { status: "error", progress: null, message: error.message });
+      }
+    } finally {
+      stopRef.current = null;
+    }
+  }
+
+  // Shows the saved summary (nobody pays for it twice), or writes one when there is none
+  async function showSavedSummary(doc) {
+    changeSummary(doc.id, { status: "loading", text: "", message: "" });
+    try {
+      const saved = await fetchSummary(doc.id);
+      if (saved) {
+        changeSummary(doc.id, { status: "done", text: saved.summary });
+      } else {
+        await writeSummary(doc); // the list was out of date
+      }
+    } catch (error) {
+      changeSummary(doc.id, { status: "error", message: error.message });
     }
   }
 
@@ -162,6 +240,7 @@ function DocumentsPage() {
         <ul className="docs-list">
           {list.docs.map((doc) => {
             const status = describeStatus(doc.status);
+            const summary = summaries[doc.id];
             return (
               <li key={doc.id} className="docs-item">
                 <div className="docs-info">
@@ -180,14 +259,58 @@ function DocumentsPage() {
                     </p>
                   )}
                 </div>
-                <button
-                  className="docs-btn docs-delete"
-                  onClick={() => handleDelete(doc)}
-                  disabled={deletingId === doc.id}
-                  aria-label={`Delete ${doc.originalFilename}`}
-                >
-                  {deletingId === doc.id ? "Deleting..." : "Delete"}
-                </button>
+
+                <div className="docs-buttons">
+                  {doc.status === "READY" &&
+                    (summary?.status === "done" ? (
+                      <>
+                        <button
+                          className="docs-btn"
+                          onClick={() => hideSummary(doc.id)}
+                          aria-label={`Hide the summary of ${doc.originalFilename}`}
+                        >
+                          Hide summary
+                        </button>
+                        <button
+                          className="docs-btn"
+                          onClick={() => writeSummary(doc)}
+                          disabled={summaryBusy}
+                          aria-label={`Summarize ${doc.originalFilename} again`}
+                        >
+                          Summarize again
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        className="docs-btn"
+                        onClick={() => (doc.hasSummary ? showSavedSummary(doc) : writeSummary(doc))}
+                        disabled={summaryBusy}
+                        aria-label={
+                          doc.hasSummary
+                            ? `Show the summary of ${doc.originalFilename}`
+                            : `Summarize ${doc.originalFilename}`
+                        }
+                      >
+                        {doc.hasSummary ? "Show summary" : "Summarize"}
+                      </button>
+                    ))}
+                  <button
+                    className="docs-btn docs-delete"
+                    onClick={() => handleDelete(doc)}
+                    disabled={deletingId === doc.id}
+                    aria-label={`Delete ${doc.originalFilename}`}
+                  >
+                    {deletingId === doc.id ? "Deleting..." : "Delete"}
+                  </button>
+                </div>
+
+                {summary && (
+                  <SummaryPanel
+                    documentName={doc.originalFilename}
+                    state={summary}
+                    onStop={() => stopRef.current?.abort()}
+                  />
+                )}
               </li>
             );
           })}

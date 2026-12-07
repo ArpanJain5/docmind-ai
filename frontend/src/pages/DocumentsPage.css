@@ -107,6 +107,7 @@
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  flex-wrap: wrap;
 }
 
 .docs-info {
@@ -171,4 +172,10 @@
   margin: 6px 0 0;
   font-size: 0.9rem;
   opacity: 0.85;
+}
+
+.docs-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

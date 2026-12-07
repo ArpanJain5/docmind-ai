@@ -91,15 +91,15 @@ describe("uploadDocument", () => {
   it("turns server refusals into friendly errors", async () => {
     stubStorage();
     FakeXhr.plan.status = 415;
-    await expect(uploadDocument(pdf())).rejects.toMatchObject({ status: 415, message: /PDF/ });
+    await expect(uploadDocument(pdf())).rejects.toMatchObject({ status: 415, message: expect.stringMatching(/PDF/) });
 
     FakeXhr.plan.status = 413;
-    await expect(uploadDocument(pdf())).rejects.toMatchObject({ status: 413, message: /too large/ });
+    await expect(uploadDocument(pdf())).rejects.toMatchObject({ status: 413, message: expect.stringMatching(/too large/) });
 
     FakeXhr.plan.status = 422;
     await expect(uploadDocument(pdf())).rejects.toMatchObject({
       status: 422,
-      message: /could not read that PDF/,
+      message: expect.stringMatching(/could not read that PDF/),
     });
   });
 
