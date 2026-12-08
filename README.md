@@ -18,12 +18,15 @@ An AI-powered workspace for students, developers, and office teams. Sign up, cha
 - [x] PDF upload, private to each user, with the text read on the server: page count, preview, and a status (text ready, no text found)
 - [x] Chat about a PDF: pick one of your documents when you start a chat, and the AI answers from its text. Short documents are sent whole. Long documents are cut into chunks and searched (BM25 keyword search), so the AI gets the parts that match each question
 - [x] Sources: every answer about a document shows which pages it is based on, in a line under the answer that opens on a click
+- [x] Summarize a whole document: a Summarize button reads the whole PDF in steps (parts, notes, final summary), shows the progress, can be stopped, and the summary is saved
+
 ### Planned
-- [ ] Summarize a whole long document
+
 - [ ] Search by meaning (embeddings) for questions that use other words than the document
 - [ ] AI email generator
 - [ ] Resume checker
 - [ ] Spam detector
+
 ## Tech Stack
  
 | Layer | Technology |
@@ -61,7 +64,9 @@ An AI-powered workspace for students, developers, and office teams. Sign up, cha
 | `DELETE /api/conversations/{id}` | token | Delete my chat |
 | `POST /api/documents` | token | Upload a PDF (max 5 MB). Returns status, page count and preview |
 | `GET /api/documents` | token | List my documents |
-| `DELETE /api/documents/{id}` | token | Delete my document (chats about it become ordinary chats) |
+| `DELETE /api/documents/{id}` | token | Delete my document (chats about it become ordinary chats), and whether it has a summary |
+| `GET /api/documents/{id}/summary` | token | The saved summary of my document (404 when there is none yet) |
+| `POST /api/documents/{id}/summary/stream` | token | Write the summary of my document in steps, as a stream of events: `progress`, `token`, `done` |
  
 ## Security highlights
 - Passwords hashed with BCrypt; never stored or logged
@@ -74,6 +79,7 @@ An AI-powered workspace for students, developers, and office teams. Sign up, cha
 - Chat documents: only your own documents can be attached (404 otherwise), and document text is treated as untrusted data (prompt injection is reduced, with a test that the text cannot break out of its block)
 - Document search runs on the server with no extra service, and the text of a document is only read for its owner
 - Sources are worked out by the server from what it really sent to the AI, so the AI cannot invent them
+- Summaries: only your own documents, a limit on the size, one summary at a time per document, a wait that keeps us under the AI's tokens-per-minute limit, and the text is treated as data in every step
 ## Run it locally
  
 **Prerequisites:** JDK 21, Node.js 20 or newer, MySQL 8.
@@ -113,6 +119,7 @@ npm run dev
 ```
  
 Open http://localhost:5173, create an account, and start chatting. Upload a PDF on the Documents page to chat about it.
+- optional: `app.summary.part-chars` (default 6000) and `app.summary.max-parts` (default 60) shape the summaries. For the free Groq plan set `app.ai.tokens-per-minute=6000`, so long summaries wait instead of failing. A summary of a long document then takes a few minutes
  
 ## Tests
  
@@ -123,6 +130,10 @@ cd backend
 cd ..\frontend
 npm test           # 80 Vitest tests (request helper, stream reader, upload, documents page, chat page, sources, routes)
 npm run e2e        # 8 Playwright browser tests (start the backend first, Playwright starts the frontend itself)
+
+.\mvnw test        # 122 tests: unit tests, PDF extractor, chunking, search, page and summary tests, real-HTTP integration tests (in-memory database, fake AI)
+npm test           # 109 Vitest tests (request helper, stream readers, upload, documents page, chat page, sources, summaries, routes)
+npm run e2e        # 10 Playwright browser tests (start the backend first, Playwright starts the frontend itself)
 ```
  
 ## Project structure
@@ -157,8 +168,9 @@ docs/      learning-log.md and tech-decisions.md
 | 17 | Chat with a PDF (version 1: the first part of the text, with a warning) | ✅ |
 | 18 | Smarter chat with long PDFs (chunks and keyword search) | ✅ |
 | 19 | Sources: every answer says which pages it is based on | ✅ |
-| 20 | Summarize a whole long document | 🔜 Next |
+| 20 | Summarize a whole long document (map-reduce, progress, token budget) | ✅ |
+| 21 | Database migrations with Flyway | 🔜 Next |
  
 ## Roadmap
-Summarizing whole documents and search by meaning (embeddings), then the email generator, resume checker and spam detector, and finally rate limiting, refresh tokens, migrations, Docker, CI, and deployment.
+Database migrations, search by meaning (embeddings), then the email generator, resume checker and spam detector, and finally rate limiting, refresh tokens, migrations, Docker, CI, and deployment.
  
